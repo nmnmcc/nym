@@ -9,7 +9,7 @@ members = [
     "multisig/cw3-flex-multisig",
     "multisig/cw4-group",
     "vesting",
-    "performance",
+    "performance", "node-families",
 ]
 
 [workspace.package]
@@ -19,6 +19,8 @@ homepage = "https://nymtech.net"
 documentation = "https://nymtech.net"
 edition = "2021"
 license = "Apache-2.0"
+rust-version = "1.86.0"
+readme = "../README.md"
 
 [profile.release]
 opt-level = 3
@@ -76,6 +78,7 @@ nym-vesting-contract-common = "1.20.4"
 contracts-common = { version = "1.20.4", package = "nym-contracts-common" }
 mixnet-contract-common = { version = "1.20.4", package = "nym-mixnet-contract-common" }
 vesting-contract-common = { version = "1.20.4", package = "nym-vesting-contract-common" }
+node-families-contract-common = { version = "1.20.4", package = "node-families-contract-common" }
 
 # Internal contract workspace members (for cross-contract testing)
 cw3-flex-multisig = { version = "2.0.0", path = "multisig/cw3-flex-multisig" }
@@ -99,3 +102,4 @@ unreachable = "deny"
 
 [patch.crates-io]
 nym-ecash-contract-common = { path = "../common/cosmwasm-smart-contracts/ecash-contract" }
+node-families-contract-common = { path = "../common/cosmwasm-smart-contracts/node-families-contract" }
