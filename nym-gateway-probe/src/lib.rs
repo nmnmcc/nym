@@ -721,7 +721,6 @@ impl Probe {
                 lp: None,
                 socks5: None,
             },
-            ports_check: None,
         };
 
         let mixnet_client = match mixnet_client {
