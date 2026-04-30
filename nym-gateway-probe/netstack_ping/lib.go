@@ -607,7 +607,14 @@ func checkPorts(target string, ports []uint16, timeoutSec uint64, tnet *netstack
 		if err != nil || len(addrs) == 0 {
 			log.Printf("Port check: DNS lookup for %s failed (%v), using hostname as-is", target, err)
 		} else {
-			targetIP = addrs[0]
+			chosen := addrs[0]
+			for _, a := range addrs {
+				if net.ParseIP(a).To4() != nil {
+					chosen = a
+					break
+				}
+			}
+			targetIP = chosen
 			log.Printf("Port check: resolved %s -> %s", target, targetIP)
 		}
 	}
