@@ -8,7 +8,7 @@ use crate::common::probe_tests::{
     do_ping, do_socks5_connectivity_test, lp_registration_probe, wg_probe,
 };
 use crate::common::types::{Entry, LpProbeResults};
-use crate::config::{CredentialArgs, CredentialMode, EXIT_POLICY_PORTS, NetstackArgs, ProbeConfig};
+use crate::config::{CredentialArgs, CredentialMode, NetstackArgs, ProbeConfig};
 use nym_authenticator_client::{
     AuthClientMixnetListener, AuthClientMixnetListenerHandle, AuthenticatorClient,
 };
@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use tracing::*;
 
@@ -35,26 +36,6 @@ pub use crate::common::types::{PortCheckResult, PortsCheckSummary, ProbeOutcome,
 mod common;
 pub use common::types;
 pub mod config;
-
-#[derive(Debug, Clone, Copy)]
-pub enum AgentPortsSchedule {
-    NsAgent { last_ports_check_utc: Option<i64> },
-}
-
-fn exit_policy_ports_check_due(last_ports_check_utc: Option<i64>, now: i64) -> bool {
-    const FOURTEEN_DAYS_SECS: i64 = 14 * 24 * 60 * 60;
-    match last_ports_check_utc {
-        None => true,
-        Some(ts) => now.saturating_sub(ts) >= FOURTEEN_DAYS_SECS,
-    }
-}
-
-fn unix_timestamp_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 pub struct Probe {
     /// Entry node
@@ -138,6 +119,29 @@ impl PortCheckSetup {
 }
 
 impl Probe {
+    fn parse_port_check_targets(raw: &str) -> Vec<String> {
+        raw.split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect()
+    }
+
+    async fn is_target_reachable(host: &str) -> bool {
+        let timeout = Duration::from_secs(2);
+
+        for port in [80u16, 443u16] {
+            if tokio::time::timeout(timeout, tokio::net::TcpStream::connect((host, port)))
+                .await
+                .is_ok_and(|res| res.is_ok())
+            {
+                return true;
+            }
+        }
+
+        false
+    }
+
     async fn run_port_scan_with_retries(
         mixnet_listener_task: &AuthClientMixnetListenerHandle,
         nym_address: nym_sdk::mixnet::Recipient,
@@ -237,6 +241,41 @@ impl Probe {
         bandwidth_provider: &dyn BandwidthTicketProvider,
         netstack_args: NetstackArgs,
     ) -> PortCheckResult {
+        let targets = Self::parse_port_check_targets(&setup.port_check_target);
+        let mut selected_target = targets
+            .first()
+            .cloned()
+            .unwrap_or_else(|| setup.port_check_target.clone());
+
+        if targets.len() > 1 {
+            let mut found = false;
+            for candidate in &targets {
+                if Self::is_target_reachable(candidate).await {
+                    selected_target = candidate.clone();
+                    found = true;
+                    break;
+                }
+                warn!(
+                    "Port-check target '{}' is unreachable, trying next",
+                    candidate
+                );
+            }
+            if !found {
+                warn!(
+                    "All port-check targets unreachable; falling back to first: '{}'",
+                    selected_target
+                );
+            } else if selected_target != *targets.first().unwrap() {
+                info!(
+                    "Port check: selected target '{}' (first reachable from list)",
+                    selected_target
+                );
+            }
+        }
+
+        let mut netstack_args = netstack_args;
+        netstack_args.port_check_target = selected_target.clone();
+
         info!("Warming up mixnet routes...");
         let nym_address = *mixnet_client.nym_address();
         let (warmup_result, mixnet_client) = do_ping(
@@ -275,7 +314,7 @@ impl Probe {
         PortCheckResult {
             gateway: setup.exit_identity,
             can_register: scan.can_register,
-            port_check_target: setup.port_check_target,
+            port_check_target: selected_target,
             ports: scan.port_results,
             error: if scan.can_register {
                 None
@@ -332,7 +371,6 @@ impl Probe {
     pub async fn probe_run_agent(
         mut self,
         credential_args: CredentialArgs,
-        ports_schedule: Option<AgentPortsSchedule>,
     ) -> anyhow::Result<ProbeResult> {
         let storage = Ephemeral::default();
 
@@ -386,8 +424,7 @@ impl Probe {
             None
         };
 
-        self.do_probe_test(mixnet_client, bandwidth_provider, ports_schedule)
-            .await
+        self.do_probe_test(mixnet_client, bandwidth_provider).await
     }
 
     /// Run a probe on unannounced gateway(s) some tests will not be available
@@ -425,7 +462,7 @@ impl Probe {
             nym_client_core::init::generate_new_client_keys(&mut rng, key_store).await?;
         }
 
-        self.do_probe_test(None, bandwidth_provider, None).await
+        self.do_probe_test(None, bandwidth_provider).await
     }
 
     pub async fn probe_run(
@@ -493,8 +530,7 @@ impl Probe {
             None
         };
 
-        self.do_probe_test(mixnet_client, bandwidth_provider, None)
-            .await
+        self.do_probe_test(mixnet_client, bandwidth_provider).await
     }
 
     pub async fn run_ports(
@@ -670,7 +706,6 @@ impl Probe {
         self,
         mixnet_client: Option<nym_sdk::Result<MixnetClient>>,
         bandwith_provider: Box<dyn BandwidthTicketProvider>,
-        ports_schedule: Option<AgentPortsSchedule>,
     ) -> anyhow::Result<ProbeResult> {
         // Setup exit node
         let entry_under_test = self.exit_node.is_none();
@@ -804,87 +839,6 @@ impl Probe {
 
                     // Add wg results to probe result
                     probe_result.outcome.wg = Some(outcome);
-
-                    if let Some(AgentPortsSchedule::NsAgent {
-                        last_ports_check_utc,
-                    }) = ports_schedule
-                    {
-                        let now = unix_timestamp_secs();
-                        if exit_policy_ports_check_due(last_ports_check_utc, now) {
-                            if let Some(ref wg1) = probe_result.outcome.wg {
-                                if wg1.can_register {
-                                    info!(
-                                        "Running scheduled exit-policy port scan (stale or unset last_ports_check_utc)"
-                                    );
-                                    let mut netstack_ports = self.config.netstack_args.clone();
-                                    netstack_ports.port_check_ports = EXIT_POLICY_PORTS.to_vec();
-
-                                    let credential2 = bandwith_provider
-                                        .get_ecash_ticket(wg_ticket_type, credential_provider, 1)
-                                        .await?
-                                        .data;
-
-                                    let mut rng2 = rand::thread_rng();
-                                    let auth_client2 = AuthenticatorClient::new(
-                                        mixnet_listener_task.subscribe(),
-                                        mixnet_listener_task.mixnet_sender(),
-                                        nym_address,
-                                        authenticator,
-                                        exit_node.authenticator_version,
-                                        Arc::new(x25519::KeyPair::new(&mut rng2)),
-                                        ip_address,
-                                    );
-
-                                    match wg_probe(
-                                        auth_client2,
-                                        ip_address,
-                                        exit_node.authenticator_version,
-                                        self.config.amnezia_args.clone(),
-                                        netstack_ports,
-                                        true,
-                                        credential2,
-                                    )
-                                    .await
-                                    {
-                                        Ok(scan) => {
-                                            if let Some(ref mut wg) = probe_result.outcome.wg {
-                                                wg.port_check_results =
-                                                    scan.port_check_results.clone();
-                                            }
-                                            probe_result.ports_check = Some(
-                                                match &scan.port_check_results {
-                                                    Some(m) if !m.is_empty() => {
-                                                        PortsCheckSummary::from_port_map(
-                                                            scan.can_register,
-                                                            m,
-                                                        )
-                                                    }
-                                                    _ => PortsCheckSummary::probe_error(
-                                                        scan.can_register,
-                                                        "exit-policy port scan returned no per-port data",
-                                                    ),
-                                                },
-                                            );
-                                        }
-                                        Err(err) => {
-                                            warn!("Scheduled exit-policy port scan failed: {err}");
-                                            probe_result.ports_check =
-                                                Some(PortsCheckSummary::probe_error(
-                                                    false,
-                                                    format!(
-                                                        "exit-policy port scan failed: {err:#}"
-                                                    ),
-                                                ));
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            trace!(
-                                "Skipping exit-policy port scan: checked within the last 14 days"
-                            );
-                        }
-                    }
 
                     mixnet_listener_task.stop().await;
                 } else {
