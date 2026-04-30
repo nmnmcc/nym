@@ -589,8 +589,8 @@ func ping(req NetstackRequestGo) (NetstackResponse, error) {
 	return response, nil
 }
 
-const portquizBatchSize = 5
-const portquizBatchDelay = 200 * time.Millisecond
+const portquizBatchSize = 20
+const portquizBatchDelay = 25 * time.Second
 const portquizDialGap = 20 * time.Millisecond
 
 func checkPorts(target string, ports []uint16, timeoutSec uint64, tnet *netstack.Net) map[string]bool {
@@ -616,9 +616,9 @@ func checkPorts(target string, ports []uint16, timeoutSec uint64, tnet *netstack
 	results := make(map[string]bool, len(ports))
 
 	if strings.Contains(target, "portquiz.net") {
-		// portquiz.net limits its per-source-IP limit after ~29 connections.. this stops it
-		log.Printf("Port check: testing %d ports on %s in batches of %d (timeout %v each)",
-			len(ports), target, portquizBatchSize, timeout)
+		// portquiz.net rate-limits after ~29 connections per window; use large batches with a long cooldown
+		log.Printf("Port check: testing %d ports on %s in batches of %d with %v cooldown (timeout %v each)",
+			len(ports), target, portquizBatchSize, portquizBatchDelay, timeout)
 
 		for batchIdx := 0; batchIdx < len(ports); batchIdx += portquizBatchSize {
 			end := batchIdx + portquizBatchSize
