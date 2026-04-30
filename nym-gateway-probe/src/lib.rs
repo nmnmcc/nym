@@ -245,7 +245,7 @@ impl Probe {
         let mut selected_target = targets
             .first()
             .cloned()
-            .unwrap_or_else(|| setup.port_check_target.clone());
+            .unwrap_or_else(|| "whatports.work".to_string());
 
         if targets.len() > 1 {
             let mut found = false;
@@ -721,7 +721,6 @@ impl Probe {
                 lp: None,
                 socks5: None,
             },
-            ports_check: None,
         };
 
         let mixnet_client = match mixnet_client {
