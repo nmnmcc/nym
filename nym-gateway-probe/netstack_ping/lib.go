@@ -23,7 +23,6 @@ import (
 	netUrl "net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 	"unsafe"
 
@@ -589,27 +588,19 @@ func ping(req NetstackRequestGo) (NetstackResponse, error) {
 	return response, nil
 }
 
-// portquiz.net rate-limits aggressive scanning, so we dial in small sequential
-// batches with short pauses between them.
-const portquizBatchSize = 5
-const portquizBatchDelay = 200 * time.Millisecond
-const portquizDialGap = 20 * time.Millisecond
-
 // checkPorts tests TCP connectivity to a target on each port through the WG
-// tunnel. Blocked ports (NYM-EXIT iptables) will timeout or get reset.
-//
-// For portquiz.net: dials in sequential batches to avoid rate limiting.
-// For all other targets: dials all ports concurrently.
+// tunnel. blocked ports (NYM-EXIT iptables) will timeout or get reset.
+// runs concurrently.
 func checkPorts(target string, ports []uint16, timeoutSec uint64, tnet *netstack.Net) map[string]bool {
 	if target == "" {
-		target = "whatports.work"
+		target = "portquiz.net"
 	}
 	if timeoutSec == 0 {
 		timeoutSec = 5
 	}
 
-	// Resolve target once on the host (not through the tunnel) so we get a stable
-	// IP to connect to. If DNS fails we fall back to using the hostname directly.
+	// resolve target once via host DNS (we only care about TCP reachability
+	// through the tunnel, not DNS-through-tunnel behaviour)
 	targetIP := target
 	if net.ParseIP(target) == nil {
 		addrs, err := net.LookupHost(target)
@@ -622,68 +613,54 @@ func checkPorts(target string, ports []uint16, timeoutSec uint64, tnet *netstack
 	}
 
 	timeout := time.Duration(timeoutSec) * time.Second
-	results := make(map[string]bool, len(ports))
 
-	if strings.Contains(target, "portquiz.net") {
-		log.Printf("Port check: testing %d ports on %s in batches of %d (timeout %v each)", len(ports), target, portquizBatchSize, timeout)
-		for batchIdx := 0; batchIdx < len(ports); batchIdx += portquizBatchSize {
-			end := batchIdx + portquizBatchSize
-			if end > len(ports) {
-				end = len(ports)
+	// batching: portquiz.net enforces a per-source-IP connection limit.
+	// testing all 114 ports in one burst trips it after ~29 connections.
+	// small batches with a cooldown in between keep us under the limit.
+	const batchSize = 20
+	const batchDelay = 25 * time.Second
+	const dialGap = 200 * time.Millisecond
+
+	results := make(map[string]bool)
+	totalBatches := (len(ports) + batchSize - 1) / batchSize
+
+	for batchIdx := 0; batchIdx < totalBatches; batchIdx++ {
+		start := batchIdx * batchSize
+		end := start + batchSize
+		if end > len(ports) {
+			end = len(ports)
+		}
+		batch := ports[start:end]
+
+		if batchIdx > 0 {
+			log.Printf("Batch %d/%d: cooldown %v before next batch...",
+				batchIdx+1, totalBatches, batchDelay)
+			time.Sleep(batchDelay)
+		}
+
+		log.Printf("Batch %d/%d: testing %d ports (%d–%d)...",
+			batchIdx+1, totalBatches, len(batch), batch[0], batch[len(batch)-1])
+
+		for i, p := range batch {
+			if i > 0 {
+				time.Sleep(dialGap)
 			}
-			batch := ports[batchIdx:end]
-			for i, p := range batch {
-				addr := fmt.Sprintf("%s:%d", targetIP, p)
-				ctx, cancel := context.WithTimeout(context.Background(), timeout)
-				c, err := tnet.DialContext(ctx, "tcp", addr)
-				cancel()
-				key := fmt.Sprintf("%d", p)
-				if err != nil {
-					log.Printf("Port %d: CLOSED (%v)", p, err)
-					results[key] = false
-				} else {
-					c.Close()
-					log.Printf("Port %d: OPEN", p)
-					results[key] = true
-				}
-				if i < len(batch)-1 {
-					time.Sleep(portquizDialGap)
-				}
-			}
-			if batchIdx+portquizBatchSize < len(ports) {
-				time.Sleep(portquizBatchDelay)
+
+			addr := fmt.Sprintf("%s:%d", targetIP, p)
+
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			conn, err := tnet.DialContext(ctx, "tcp", addr)
+			cancel()
+
+			if err != nil {
+				log.Printf("Port %d: CLOSED (%v)", p, err)
+				results[fmt.Sprintf("%d", p)] = false
+			} else {
+				conn.Close()
+				log.Printf("Port %d: OPEN", p)
+				results[fmt.Sprintf("%d", p)] = true
 			}
 		}
-	} else {
-		log.Printf("Port check: testing %d ports on %s concurrently (timeout %v each)", len(ports), target, timeout)
-		var (
-			mu sync.Mutex
-			wg sync.WaitGroup
-		)
-		for _, p := range ports {
-			wg.Add(1)
-			go func(port uint16) {
-				defer wg.Done()
-				addr := fmt.Sprintf("%s:%d", targetIP, port)
-				ctx, cancel := context.WithTimeout(context.Background(), timeout)
-				c, err := tnet.DialContext(ctx, "tcp", addr)
-				cancel()
-				key := fmt.Sprintf("%d", port)
-				if err != nil {
-					log.Printf("Port %d: CLOSED (%v)", port, err)
-					mu.Lock()
-					results[key] = false
-					mu.Unlock()
-				} else {
-					c.Close()
-					log.Printf("Port %d: OPEN", port)
-					mu.Lock()
-					results[key] = true
-					mu.Unlock()
-				}
-			}(p)
-		}
-		wg.Wait()
 	}
 
 	openCount := 0

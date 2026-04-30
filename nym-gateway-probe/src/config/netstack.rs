@@ -47,7 +47,7 @@ pub struct NetstackArgs {
     #[arg(
         long = "use-target",
         env = "PROBE_NETSTACK_PORT_CHECK_TARGET",
-        default_value = "whatports.work"
+        default_value = "portquiz.net"
     )]
     pub port_check_target: String,
 
@@ -78,7 +78,7 @@ impl Default for NetstackArgs {
                 "2606:4700:4700::1111".to_string(),
                 "2620:fe::fe".to_string(),
             ],
-            port_check_target: "whatports.work".to_string(),
+            port_check_target: "portquiz.net".to_string(),
             port_check_ports: vec![],
             port_check_timeout_sec: 5,
         }
@@ -111,7 +111,7 @@ mod tests {
                 "2606:4700:4700::1111".to_string(),
                 "2620:fe::fe".to_string(),
             ],
-            port_check_target: "whatports.work".to_string(),
+            port_check_target: "portquiz.net".to_string(),
             port_check_ports: vec![],
             port_check_timeout_sec: 5,
         };
@@ -140,7 +140,7 @@ mod tests {
         assert_eq!(args.netstack_recv_timeout_sec, 3);
 
         // Test port check defaults
-        assert_eq!(args.port_check_target, "whatports.work");
+        assert_eq!(args.port_check_target, "portquiz.net");
         assert!(args.port_check_ports.is_empty());
         assert_eq!(args.port_check_timeout_sec, 5);
     }
@@ -160,7 +160,7 @@ mod tests {
             netstack_ping_ips_v4: vec!["8.8.8.8".to_string()],
             netstack_ping_hosts_v6: vec!["ipv6.example.com".to_string()],
             netstack_ping_ips_v6: vec!["2001:4860:4860::8888".to_string()],
-            port_check_target: "whatports.work".to_string(),
+            port_check_target: "portquiz.net".to_string(),
             port_check_ports: vec![80, 443, 8332],
             port_check_timeout_sec: 10,
         };
@@ -198,7 +198,7 @@ mod tests {
                 "2001:4860:4860::8888".to_string(),
                 "2606:4700:4700::1111".to_string(),
             ],
-            port_check_target: "whatports.work".to_string(),
+            port_check_target: "portquiz.net".to_string(),
             port_check_ports: vec![],
             port_check_timeout_sec: 5,
         };
@@ -230,7 +230,7 @@ mod tests {
             netstack_ping_ips_v4: vec![],
             netstack_ping_hosts_v6: vec![],
             netstack_ping_ips_v6: vec![],
-            port_check_target: "whatports.work".to_string(),
+            port_check_target: "portquiz.net".to_string(),
             port_check_ports: vec![],
             port_check_timeout_sec: 0,
         };
@@ -260,7 +260,7 @@ mod tests {
             netstack_ping_ips_v4: vec!["1.1.1.1".to_string()],
             netstack_ping_hosts_v6: vec!["cloudflare.com".to_string()],
             netstack_ping_ips_v6: vec!["2001:4860:4860::8888".to_string()],
-            port_check_target: "whatports.work".to_string(),
+            port_check_target: "portquiz.net".to_string(),
             port_check_ports: vec![],
             port_check_timeout_sec: 5,
         };
