@@ -252,6 +252,16 @@ pub struct PortCheckResult {
     pub error: Option<String>,
 }
 
+impl PortCheckResult {
+    /// Returns the list of ports that were found **closed** on this gateway.
+    pub fn closed_ports(&self) -> Vec<u16> {
+        self.ports
+            .iter()
+            .filter_map(|(k, &open)| if !open { k.parse().ok() } else { None })
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct IpPingReplies {
     pub ipr_tun_ip_v4: bool,

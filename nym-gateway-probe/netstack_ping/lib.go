@@ -588,9 +588,7 @@ func ping(req NetstackRequestGo) (NetstackResponse, error) {
 	return response, nil
 }
 
-// checkPorts tests TCP connectivity to a target on each port through the WG
-// tunnel. blocked ports (NYM-EXIT iptables) will timeout or get reset.
-// runs concurrently.
+// checkPorts tests TCP connectivity to a target on each port through the WG tunnel
 func checkPorts(target string, ports []uint16, timeoutSec uint64, tnet *netstack.Net) map[string]bool {
 	if target == "" {
 		target = "portquiz.net"

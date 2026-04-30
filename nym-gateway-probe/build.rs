@@ -22,6 +22,7 @@ fn main() -> anyhow::Result<()> {
 /// Parse PORT_MAPPINGS from network-tunnel-manager.sh and generate a sorted
 /// Rust const with every unique port. Ranges are represented by their start
 /// and end values so a single TCP check can confirm the iptables rule exists.
+/// TODO: consider runtime fetch from NS API exit policy endpoint instead of parsing the script
 fn generate_exit_policy_ports() -> anyhow::Result<()> {
     use std::collections::BTreeMap;
 
