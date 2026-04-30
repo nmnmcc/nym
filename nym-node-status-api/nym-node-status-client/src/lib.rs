@@ -74,7 +74,7 @@ impl NsApiClient {
                 testrun
             })
             .map_err(|err| {
-                tracing::error!("err");
+                tracing::error!("{err}");
                 err.into()
             })
     }
@@ -120,7 +120,7 @@ impl NsApiClient {
                 testrun
             })
             .map_err(|err| {
-                tracing::error!("err");
+                tracing::error!("{err}");
                 err.into()
             })
     }

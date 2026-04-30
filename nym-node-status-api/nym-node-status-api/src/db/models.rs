@@ -18,26 +18,6 @@ use strum_macros::{EnumString, FromRepr};
 use time::{Date, OffsetDateTime, UtcDateTime};
 use utoipa::ToSchema;
 
-pub(crate) fn detach_ports_check_from_probe_json(
-    mut probe: serde_json::Value,
-) -> (serde_json::Value, Option<serde_json::Value>) {
-    let nested = match &mut probe {
-        serde_json::Value::Object(map) => map.remove("ports_check").filter(|v| !v.is_null()),
-        _ => None,
-    };
-    (probe, nested)
-}
-
-fn strip_wg_port_check_results_from_last_probe(value: &mut serde_json::Value) {
-    let Some(outcome) = value.get_mut("outcome").and_then(|o| o.as_object_mut()) else {
-        return;
-    };
-    let Some(wg) = outcome.get_mut("wg").and_then(|w| w.as_object_mut()) else {
-        return;
-    };
-    wg.remove("port_check_results");
-}
-
 fn build_ports_check_summary_json(
     can_register: bool,
     port_check_target: Option<String>,
@@ -200,22 +180,13 @@ impl TryFrom<GatewayDto> for http::models::Gateway {
 
         let self_described = serde_json::from_str(&self_described).unwrap_or(None);
         let explorer_pretty_bond = serde_json::from_str(&explorer_pretty_bond).unwrap_or(None);
-        let last_probe_parsed =
-            serde_json::from_str::<serde_json::Value>(&last_probe_result_raw).ok();
-        let (last_probe_result, nested_ports) = last_probe_parsed
-            .map(detach_ports_check_from_probe_json)
-            .map(|(v, n)| {
-                let mut v = v;
-                strip_wg_port_check_results_from_last_probe(&mut v);
-                let v = (!v.is_null()).then_some(v);
-                (v, n)
-            })
-            .unwrap_or((None, None));
+        let last_probe_result = serde_json::from_str::<serde_json::Value>(&last_probe_result_raw)
+            .ok()
+            .and_then(|v| (!v.is_null()).then_some(v));
 
         let ports_check = value
             .ports_check
             .clone()
-            .or(nested_ports)
             .filter(|v| !v.is_null())
             .and_then(normalize_ports_check_payload);
         let last_ports_check_utc = value

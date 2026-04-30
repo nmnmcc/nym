@@ -198,30 +198,13 @@ pub(crate) async fn update_gateway_last_probe_result(
     gateway_pk: i32,
     result: &str,
 ) -> anyhow::Result<()> {
-    use crate::db::models::detach_ports_check_from_probe_json;
-
-    let value: serde_json::Value = serde_json::from_str(result)
-        .map_err(|e| anyhow::anyhow!("Invalid probe result JSON: {e}"))?;
-    let (stripped_json, ports_check) = detach_ports_check_from_probe_json(value);
-    let stripped = serde_json::to_string(&stripped_json)?;
-    let now_ts = crate::utils::now_utc().unix_timestamp();
-    let ports_check_ts = ports_check.as_ref().map(|_| now_ts);
-
-    sqlx::query(
-        r#"UPDATE gateways SET
-            last_probe_result = $1,
-            ports_check = COALESCE($2, ports_check),
-            last_ports_check_utc = CASE WHEN $2 IS NOT NULL THEN $3 ELSE last_ports_check_utc END
-        WHERE id = $4"#,
-    )
-    .bind(&stripped)
-    .bind(ports_check.map(Json))
-    .bind(ports_check_ts)
-    .bind(gateway_pk)
-    .execute(conn.as_mut())
-    .await
-    .map(drop)
-    .map_err(From::from)
+    sqlx::query("UPDATE gateways SET last_probe_result = $1 WHERE id = $2")
+        .bind(result)
+        .bind(gateway_pk)
+        .execute(conn.as_mut())
+        .await
+        .map(drop)
+        .map_err(From::from)
 }
 
 // NOTE: port-check submissions must not re-embed `ports_check` into `last_probe_result`.

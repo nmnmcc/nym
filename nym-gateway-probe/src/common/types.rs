@@ -50,8 +50,6 @@ pub struct ProbeResult {
     pub node: String,
     pub used_entry: String,
     pub outcome: ProbeOutcome,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ports_check: Option<PortsCheckSummary>,
 }
 
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
